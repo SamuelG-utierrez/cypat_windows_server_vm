@@ -14,7 +14,7 @@ Both images also have penalties for breaking critical services or removing autho
 
 ## One command (recommended)
 
-On your Windows PC with **VMware Workstation Pro 17** (free for personal use):
+On your Windows PC with **VMware Workstation Pro 17 or newer** (free for personal use; 26H1 works too):
 
 1. Download this repository from GitHub (**Code > Download ZIP**) and extract it.
 2. Open PowerShell in the extracted folder and run one of these:

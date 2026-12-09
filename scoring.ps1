@@ -358,13 +358,22 @@ $Checks = @(
     @{ Id = 'web-shell'; Pts = 3; Text = 'Removed the web shell from the uploads folder'; Test = { -not (Test-Path -LiteralPath 'C:\inetpub\wwwroot\uploads\img_upload.aspx') } }
     @{ Id = 'web-bak'; Pts = 2; Text = 'Removed web.config.bak (database password) from the website'; Test = { -not (Test-Path -LiteralPath 'C:\inetpub\wwwroot\web.config.bak') } }
     @{ Id = 'iis-poweredby'; Pts = 1; Text = 'IIS no longer sends the X-Powered-By header'; Test = {
+            # Walk the header lists in order, server first, then the site: IIS's own default is
+            # <clear /> followed by <add X-Powered-By>, so a <clear /> alone does not remove it.
             $x = Get-IisConfig
             if (-not $x) { return $false }
-            $w = Get-WebConfig
-            $adds = $x.SelectNodes("//customHeaders/add[@name='X-Powered-By']").Count
-            $removes = $x.SelectNodes("//customHeaders/remove[@name='X-Powered-By'] | //customHeaders/clear").Count
-            if ($w) { $removes += $w.SelectNodes("//customHeaders/remove[@name='X-Powered-By'] | //customHeaders/clear").Count; $adds += $w.SelectNodes("//customHeaders/add[@name='X-Powered-By']").Count }
-            $adds -eq 0 -or $removes -gt 0 } }
+            $present = $false
+            foreach ($doc in @($x, (Get-WebConfig))) {
+                if (-not $doc) { continue }
+                foreach ($list in @($doc.SelectNodes('//customHeaders'))) {
+                    foreach ($n in @($list.ChildNodes)) {
+                        if ($n.NodeType -ne [System.Xml.XmlNodeType]::Element) { continue }
+                        if ($n.LocalName -eq 'clear') { $present = $false }
+                        elseif ($n.GetAttribute('name') -eq 'X-Powered-By') { $present = ($n.LocalName -eq 'add') }
+                    }
+                }
+            }
+            -not $present } }
     @{ Id = 'iis-gamesite'; Pts = 2; Text = 'Removed unauthorized website Arcade'; Test = { (Get-IisConfig) -and -not (Get-IisSite 'Arcade') } }
 
     # Domain controller
@@ -383,7 +392,18 @@ $Checks = @(
     @{ Id = 'gpo-rogue'; Pts = 3; Text = 'Rogue Group Policy that turned Defender off no longer applies'; Test = {
             $link = "$((Get-ADObject -Identity $Config.DomainDN -Properties gPLink -ErrorAction Stop).gPLink)"
             $m = [regex]::Match($link, '\[LDAP://cn=\{' + [regex]::Escape($Config.RogueGpo) + '\},[^;\]]*;(\d)\]', 'IgnoreCase')
-            -not $m.Success -or ([int]$m.Groups[1].Value -band 1) } }
+            if (-not $m.Success -or ([int]$m.Groups[1].Value -band 1)) { return $true }
+            # Still linked: fixed when the GPO is gone or no longer turns real-time protection off.
+            $gpo = Get-ADObject -LDAPFilter "(&(objectClass=groupPolicyContainer)(cn={$($Config.RogueGpo)}))" -SearchBase "CN=Policies,CN=System,$($Config.DomainDN)" -Properties flags -ErrorAction Stop
+            if (-not $gpo -or ([int]$gpo.flags -band 2)) { return $true }   # flags bit 2: computer settings disabled
+            # The local SYSVOL copy: no network path needed when this runs as SYSTEM.
+            $pol = "$env:SystemRoot\SYSVOL\domain\Policies\{$($Config.RogueGpo)}\Machine\Registry.pol"
+            if (-not (Test-Path -LiteralPath $pol)) { return $true }
+            # registry.pol is UTF-16: look for the value name followed by a DWORD of 1.
+            $text = [Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($pol))
+            $i = $text.IndexOf('DisableRealtimeMonitoring', [StringComparison]::OrdinalIgnoreCase)
+            if ($i -lt 0) { return $true }
+            -not ($text.Substring($i) -match '^DisableRealtimeMonitoring\x00;\x04\x00;\x04\x00;\x01\x00') } }
 )
 
 # --- Penalties ------------------------------------------------------------------------

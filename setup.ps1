@@ -369,7 +369,7 @@ if ($IsDC) {
     for ($i = 0; $i -lt 60 -and -not $ready; $i++) {
         try { Get-ADDomain -ErrorAction Stop | Out-Null; $ready = $true } catch { Start-Sleep -Seconds 5 }
     }
-    if (-not $ready) { Write-Host 'Active Directory did not come up in 5 minutes. Restart the VM and run: powershell -ExecutionPolicy Bypass -File C:\CyberPatriot\setup\setup.ps1 -Role DomainController -Stage 2' -ForegroundColor Red; Stop-Transcript | Out-Null; exit 1 }
+    if (-not $ready) { Write-Host "Active Directory did not come up in 5 minutes. Restart the VM and run: powershell -ExecutionPolicy Bypass -File C:\CyberPatriot\setup\setup.ps1 -Role $Role -Stage 2" -ForegroundColor Red; Stop-Transcript | Out-Null; exit 1 }
     $ad = Get-ADDomain
     $Script:DomainDN = $ad.DistinguishedName
     $DomainSid = $ad.DomainSID.Value
@@ -745,7 +745,9 @@ $adminBlock = (@($People | Where-Object { $_.Kind -eq 'Admin' }) | ForEach-Objec
         if ($_.Name -eq $MainUser) { $label += ' (you)' }
         "$label`n`tpassword: $($_.Pw)"
     }) -join "`n"
-$userBlock = (@($People | Where-Object { $_.Kind -eq 'User' }) + $(if ($IsDC) { $ServiceAccounts } else { @() }) | ForEach-Object { $_.Name }) -join "`n"
+$userList = @($People | Where-Object { $_.Kind -eq 'User' })
+if ($IsDC) { $userList += $ServiceAccounts }
+$userBlock = @($userList | ForEach-Object { $_.Name }) -join "`n"
 if ($Role -eq 'Combined') {
     $imageName = 'Windows Server 2022 - Domain Controller and Web Server'
     $scenario = "This server is the domain controller for <b>$Domain</b> (Active Directory and DNS for the whole company), and it also hosts the public website of $Company (IIS, <b>Default Web Site</b>) and the <b>Vendors</b> FTP site, where freight vendors upload invoices with their own accounts. Anonymous FTP must not be allowed. The previous IT contractor (Dana Reed) left suddenly, and the security team believes she left ways back in. Administrators manage the server over Remote Desktop. The <b>Public</b> share holds the employee handbook and must stay available to employees (read only)."

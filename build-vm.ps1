@@ -12,7 +12,7 @@
     5. Powers the VM off, takes out the build disc (it holds the answers) and takes a snapshot
        named "Practice - clean". Revert to it whenever you want a fresh image.
 
-    Needs VMware Workstation Pro 17 (free for personal use) on Windows. Takes 30 to 60 minutes;
+    Needs VMware Workstation Pro 17 or newer (free for personal use) on Windows. Takes 30 to 60 minutes;
     the domain controller and combined images restart once part-way through. You can watch it in VMware.
 
 .EXAMPLE
@@ -34,6 +34,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Full paths: a relative path written into the .vmx would be read from the VM folder instead.
+if ($IsoPath) { $IsoPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($IsoPath) }
+if ($VmFolder) { $VmFolder = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($VmFolder) }
 $IsoUrl = 'https://go.microsoft.com/fwlink/p/?LinkID=2195280&clcid=0x409&culture=en-us&country=US'
 $name = "CyberPatriot Practice - $Role"
 if (-not $VmFolder) { $VmFolder = Join-Path ([Environment]::GetFolderPath('MyDocuments')) "Virtual Machines\$name" }
@@ -41,15 +44,21 @@ $vmx = Join-Path $VmFolder "$name.vmx"
 $buildDir = Join-Path $VmFolder 'build'
 
 function Say { param([string]$Text, [string]$Color = 'Cyan') Write-Host $Text -ForegroundColor $Color }
+# VMware reads .vmx files as plain UTF-8; Windows PowerShell's -Encoding UTF8 would add a byte-order mark.
+function Write-Vmx { param([string[]]$Lines) [IO.File]::WriteAllLines($vmx, $Lines, (New-Object System.Text.UTF8Encoding($false))) }
 
 # --- VMware --------------------------------------------------------------------------------
 
 $vmwareDir = @("${env:ProgramFiles(x86)}\VMware\VMware Workstation", "$env:ProgramFiles\VMware\VMware Workstation") | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'vmrun.exe') } | Select-Object -First 1
-if (-not $vmwareDir) { Say 'VMware Workstation was not found. Install VMware Workstation Pro 17 (free for personal use) and run this again.' Red; exit 1 }
+if (-not $vmwareDir) { Say 'VMware Workstation was not found. Install VMware Workstation Pro 17 or newer (free for personal use) and run this again.' Red; exit 1 }
 $vmrun = Join-Path $vmwareDir 'vmrun.exe'
 $vdisk = Join-Path $vmwareDir 'vmware-vdiskmanager.exe'
 $toolsIso = Join-Path $vmwareDir 'windows.iso'
-if (-not (Test-Path -LiteralPath $toolsIso)) { $toolsIso = $null; Say 'VMware Tools disc (windows.iso) not found: the VM is built without Tools, and you take the snapshot yourself at the end.' Yellow }
+if (-not (Test-Path -LiteralPath $toolsIso)) {
+    # Newer releases may keep the Tools discs in a subfolder.
+    $toolsIso = Get-ChildItem -LiteralPath $vmwareDir -Filter 'windows.iso' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+}
+if (-not $toolsIso) { $toolsIso = $null; Say 'VMware Tools disc (windows.iso) not found: the VM is built without Tools, and you take the snapshot yourself at the end.' Yellow }
 if (Test-Path -LiteralPath $vmx) { Say "A VM already exists at $VmFolder. Delete it in VMware (Manage > Delete from Disk) or use -VmFolder." Red; exit 1 }
 foreach ($f in 'setup.ps1', 'scoring.ps1', 'vm\bootstrap.ps1') {
     if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $f))) { Say "$f is missing. Keep build-vm.ps1 in the downloaded repository folder." Red; exit 1 }
@@ -190,6 +199,8 @@ Remove-Item -LiteralPath $discDir -Recurse -Force
 # --- Disk and VM settings -----------------------------------------------------------------
 
 $disk = Join-Path $VmFolder 'disk.vmdk'
+# A disk left by an earlier run that stopped before the .vmx was written.
+if (Test-Path -LiteralPath $disk) { Remove-Item -LiteralPath $disk -Force }
 & $vdisk -c -s "${DiskGB}GB" -a lsilogic -t 0 $disk | Out-Null
 if ($LASTEXITCODE) { Say "vmware-vdiskmanager could not create the disk (exit $LASTEXITCODE)." Red; exit 1 }
 
@@ -200,6 +211,21 @@ $lines = @(
     "displayName = `"$name`""
     'guestOS = "windows2019srvnext-64"'
     'firmware = "bios"'
+    'pciBridge0.present = "TRUE"'
+    'pciBridge4.present = "TRUE"'
+    'pciBridge4.virtualDev = "pcieRootPort"'
+    'pciBridge4.functions = "8"'
+    'pciBridge5.present = "TRUE"'
+    'pciBridge5.virtualDev = "pcieRootPort"'
+    'pciBridge5.functions = "8"'
+    'pciBridge6.present = "TRUE"'
+    'pciBridge6.virtualDev = "pcieRootPort"'
+    'pciBridge6.functions = "8"'
+    'pciBridge7.present = "TRUE"'
+    'pciBridge7.virtualDev = "pcieRootPort"'
+    'pciBridge7.functions = "8"'
+    'vmci0.present = "TRUE"'
+    'hpet0.present = "TRUE"'
     'bios.bootOrder = "hdd,cdrom"'
     "memsize = `"$MemoryMB`""
     "numvcpus = `"$Cpus`""
@@ -227,7 +253,7 @@ $lines = @(
     'isolation.tools.dnd.disable = "FALSE"'
 )
 if ($toolsIso) { $lines += @('sata0:2.present = "TRUE"', 'sata0:2.deviceType = "cdrom-image"', "sata0:2.fileName = `"$toolsIso`"") }
-Set-Content -LiteralPath $vmx -Value $lines -Encoding UTF8
+Write-Vmx $lines
 
 $info = @(
     "$name",
@@ -275,7 +301,7 @@ while ((& $vmrun list) -match [regex]::Escape($vmx)) {
 # Take out the build disc (it holds setup.ps1, the answers) and the other discs.
 $cfg = Get-Content -LiteralPath $vmx | Where-Object { $_ -notmatch '^sata0:[0-2]\.' }
 $cfg += @('sata0:0.present = "TRUE"', 'sata0:0.deviceType = "cdrom-raw"', 'sata0:0.startConnected = "FALSE"', 'sata0:0.autodetect = "TRUE"', 'sata0:0.fileName = "auto detect"')
-Set-Content -LiteralPath $vmx -Value $cfg -Encoding UTF8
+Write-Vmx $cfg
 Remove-Item -LiteralPath $buildDir -Recurse -Force -ErrorAction SilentlyContinue
 
 & $vmrun -T ws snapshot $vmx 'Practice - clean' | Out-Null
