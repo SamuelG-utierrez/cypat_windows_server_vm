@@ -696,6 +696,8 @@ function Add-Question {
     $file = Join-Path $desk "Forensics Question $n.txt"
     $text = @("Forensics Question $n", '', $Question, '', 'EXAMPLES:', $Examples, '', 'ANSWER: <Type Answer Here>')
     Set-Content -LiteralPath $file -Value $text
+    # The Public Desktop is admin-only; once UAC is back on, Notepad could not save the answer.
+    & icacls.exe $file /grant '*S-1-5-11:M' | Out-Null
     $Forensics.Add([ordered]@{ N = $n; File = $file; Hashes = @($Answers | ForEach-Object { Get-AnswerHash $salt $_ }) })
     Write-Host "  [ok]      Forensics Question $n" -ForegroundColor Green
 }
@@ -852,9 +854,11 @@ Set-Reg $wl 'DefaultDomainName' $logonDomain 'String'
 Set-Reg $wl 'DefaultPassword' $MainPassword 'String'
 Remove-RegValue $wl 'AutoLogonCount'
 Remove-RegValue 'SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce' 'CyberPatriotSetup'
+$vmtoolsd = 'C:\Program Files\VMware\VMware Tools\vmtoolsd.exe'
+# At the competition user's first sign-in, tell build-vm.ps1 the desktop is up (Windows deletes the entry once it runs).
+if (Test-Path -LiteralPath $vmtoolsd) { Set-Reg 'SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce' 'CyberPatriotReady' "`"$vmtoolsd`" --cmd `"info-set guestinfo.cpstate ready`"" 'String' }
 Remove-Item -LiteralPath $SetupDir -Recurse -Force -ErrorAction SilentlyContinue
 # Tell build-vm.ps1 on the host (through VMware Tools) that the image is built.
-$vmtoolsd = 'C:\Program Files\VMware\VMware Tools\vmtoolsd.exe'
 if (Test-Path -LiteralPath $vmtoolsd) { & $vmtoolsd --cmd 'info-set guestinfo.cpstate built' 2>&1 | Out-Null }
 
 Write-Host ''
@@ -862,6 +866,8 @@ Write-Host "Done: $imageName, $($Script:Planted.Count) scored issues and $($Fore
 Write-Host "The VM signs in as $MainUser (password $MainPassword) after the restart." -ForegroundColor Green
 Write-Host 'Take a VMware snapshot once it is up. Revert to it whenever you want a fresh image.' -ForegroundColor Green
 Stop-Transcript | Out-Null
+# The setup logs name every planted issue. A finished build does not need them (a failed one keeps them).
+Remove-Item -LiteralPath (Join-Path $Root 'setup-stage1.log'), (Join-Path $Root 'setup-stage2.log') -Force -ErrorAction SilentlyContinue
 if (-not $NoRestart) {
     Write-Host 'Restarting in 15 seconds (Ctrl+C to stay)...'
     Start-Sleep -Seconds 15

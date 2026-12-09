@@ -39,7 +39,11 @@ if ($IsoPath) { $IsoPath = $ExecutionContext.SessionState.Path.GetUnresolvedProv
 if ($VmFolder) { $VmFolder = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($VmFolder) }
 $IsoUrl = 'https://go.microsoft.com/fwlink/p/?LinkID=2195280&clcid=0x409&culture=en-us&country=US'
 $name = "CyberPatriot Practice - $Role"
-if (-not $VmFolder) { $VmFolder = Join-Path ([Environment]::GetFolderPath('MyDocuments')) "Virtual Machines\$name" }
+if (-not $VmFolder) {
+    $VmFolder = Join-Path ([Environment]::GetFolderPath('MyDocuments')) "Virtual Machines\$name"
+    # A Documents folder synced by OneDrive would try to upload the 20-60 GB disk.
+    if ($VmFolder -match '\\OneDrive') { $VmFolder = Join-Path ([Environment]::GetFolderPath('UserProfile')) "Virtual Machines\$name" }
+}
 $vmx = Join-Path $VmFolder "$name.vmx"
 $buildDir = Join-Path $VmFolder 'build'
 
@@ -282,24 +286,35 @@ if (-not $toolsIso) {
 Say 'Waiting for the build to finish (Ctrl+C stops waiting; the VM keeps building)...'
 $start = Get-Date
 $state = ''
-while ("$state" -notmatch 'built') {
+# 'ready' too: a fast restart can report the sign-in before this loop's next look.
+while ("$state" -notmatch 'built|ready') {
     if (((Get-Date) - $start).TotalMinutes -gt 150) { Say 'Still not done after 150 minutes. Look at the VM; when it is finished, take the snapshot yourself.' Yellow; exit 1 }
     Start-Sleep -Seconds 60
     $state = & $vmrun -T ws readVariable $vmx guestVar cpstate
     Write-Host ('  {0:N0} min' -f ((Get-Date) - $start).TotalMinutes)
 }
 Say 'Built. Waiting for the VM to restart and sign in as rmorgan...'
-Start-Sleep -Seconds 240
+# rmorgan's first sign-in reports "ready" once the desktop is up. A snapshot taken earlier
+# could freeze a half-created profile, so wait for it (up to 20 minutes, then go on anyway).
+$t = Get-Date
+do {
+    Start-Sleep -Seconds 20
+    $state = & $vmrun -T ws readVariable $vmx guestVar cpstate
+} until ("$state" -match 'ready' -or ((Get-Date) - $t).TotalMinutes -gt 20)
+if ("$state" -notmatch 'ready') { Say 'rmorgan did not report signing in within 20 minutes; shutting down anyway.' Yellow }
+Start-Sleep -Seconds 30   # let the sign-in finish its first-run work
 
 Say 'Shutting down to take the clean snapshot...'
-& $vmrun -T ws stop $vmx soft | Out-Null
+# A clean shutdown needs VMware Tools running in the VM; keep asking. Power off hard only as a last resort.
 $t = Get-Date
 while ((& $vmrun list) -match [regex]::Escape($vmx)) {
-    if (((Get-Date) - $t).TotalMinutes -gt 10) { & $vmrun -T ws stop $vmx hard | Out-Null }
-    Start-Sleep -Seconds 5
+    $mins = ((Get-Date) - $t).TotalMinutes
+    if ($mins -gt 15) { Say 'The VM would not shut down cleanly; powering it off.' Yellow; & $vmrun -T ws stop $vmx hard | Out-Null }
+    else { & $vmrun -T ws stop $vmx soft | Out-Null }
+    Start-Sleep -Seconds 30
 }
 # Take out the build disc (it holds setup.ps1, the answers) and the other discs.
-$cfg = Get-Content -LiteralPath $vmx | Where-Object { $_ -notmatch '^sata0:[0-2]\.' }
+$cfg = Get-Content -LiteralPath $vmx -Encoding UTF8 | Where-Object { $_ -notmatch '^sata0:[0-2]\.' }
 $cfg += @('sata0:0.present = "TRUE"', 'sata0:0.deviceType = "cdrom-raw"', 'sata0:0.startConnected = "FALSE"', 'sata0:0.autodetect = "TRUE"', 'sata0:0.fileName = "auto detect"')
 Write-Vmx $cfg
 Remove-Item -LiteralPath $buildDir -Recurse -Force -ErrorAction SilentlyContinue
