@@ -13,17 +13,19 @@
        named "Practice - clean". Revert to it whenever you want a fresh image.
 
     Needs VMware Workstation Pro 17 (free for personal use) on Windows. Takes 30 to 60 minutes;
-    the domain controller restarts once part-way through. You can watch it in VMware.
+    the domain controller and combined images restart once part-way through. You can watch it in VMware.
 
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File .\build-vm.ps1 -Role Standalone
+    powershell -ExecutionPolicy Bypass -File .\build-vm.ps1
+    (the combined image: domain controller plus website and FTP site; -Role Standalone or
+    -Role DomainController builds just one half)
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\build-vm.ps1 -Role DomainController -IsoPath D:\ISO\server2022.iso
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Standalone', 'DomainController')][string]$Role = 'Standalone',
+    [ValidateSet('Combined', 'Standalone', 'DomainController')][string]$Role = 'Combined',
     [string]$IsoPath,
     [string]$VmFolder,
     [ValidateRange(2048, 65536)][int]$MemoryMB = 4096,
@@ -73,8 +75,7 @@ Say "Creating the VM in $VmFolder"
 [void][IO.Directory]::CreateDirectory($buildDir)
 $chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'.ToCharArray()
 $adminPw = 'Cp!' + (-join (1..12 | ForEach-Object { $chars | Get-Random })) + '7a'
-$computer = 'CRL-WEB01'
-if ($Role -eq 'DomainController') { $computer = 'CRL-DC01' }
+$computer = @{ Combined = 'CRL-SRV01'; Standalone = 'CRL-WEB01'; DomainController = 'CRL-DC01' }[$Role]
 
 $discDir = Join-Path $buildDir 'disc'
 [void][IO.Directory]::CreateDirectory($discDir)

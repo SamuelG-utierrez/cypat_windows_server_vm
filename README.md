@@ -4,8 +4,9 @@ Builds a state/semifinal-level CyberPatriot practice image of **Windows Server 2
 
 | Image | Scored issues | Forensics questions | What it is |
 |---|---|---|---|
+| `Combined` (default) | 85 | 8 | Both in one: the domain controller for `cobaltridge.local` also runs the company website and the vendors FTP site. Every issue from both images, with the shared ones once |
 | `Standalone` | 75 | 4 | Web and file server: IIS website, IIS FTP site for vendors, SMB shares, local users |
-| `DomainController` | 79 | 4 | Active Directory domain controller for `cobaltridge.local` with DNS and Group Policy |
+| `DomainController` | 79 | 4 | Active Directory domain controller with DNS and Group Policy |
 
 Both images also have penalties for breaking critical services or removing authorized users. If a single issue can't be planted on your VM, it is left out of the score rather than counted as free points.
 
@@ -19,19 +20,17 @@ On your Windows PC with **VMware Workstation Pro 17** (free for personal use):
 2. Open PowerShell in the extracted folder and run one of these:
 
 ```bash
-powershell -ExecutionPolicy Bypass -File .\build-vm.ps1 -Role Standalone
+powershell -ExecutionPolicy Bypass -File .\build-vm.ps1
 ```
 
-```bash
-powershell -ExecutionPolicy Bypass -File .\build-vm.ps1 -Role DomainController
-```
+That builds the combined image. Add `-Role Standalone` or `-Role DomainController` to build just one half instead.
 
 That's it. The script:
 
 1. downloads Microsoft's free 180-day Windows Server 2022 evaluation ISO (about 5 GB) to your Downloads folder, unless you pass `-IsoPath <file>`
 2. creates the VM in `Documents\Virtual Machines\CyberPatriot Practice - <Role>` (2 CPUs, 4 GB memory, 60 GB disk, NAT network)
 3. installs Windows Server 2022 Standard (Desktop Experience) with no questions asked, then VMware Tools
-4. builds the practice image inside the VM (the domain controller restarts once part-way through)
+4. builds the practice image inside the VM (the combined and domain controller images restart once part-way through)
 5. powers the VM off, takes out the build disc (it holds the answers) and takes a snapshot named **Practice - clean**, then starts the VM
 
 It takes 30 to 60 minutes; you can watch it in VMware. Passwords are saved in `build-info.txt` next to the VM.
@@ -52,10 +51,10 @@ If you already have a Windows Server 2022 VM (fresh install, Desktop Experience,
 2. Open PowerShell **as Administrator** in the VM and run:
 
 ```bash
-powershell -ExecutionPolicy Bypass -File C:\Setup\setup.ps1 -Role Standalone
+powershell -ExecutionPolicy Bypass -File C:\Setup\setup.ps1 -Role Combined
 ```
 
-3. Type `BUILD` when asked. The domain controller also asks for the Administrator password, because it restarts once and signs back in by itself.
+3. Type `BUILD` when asked. The combined and domain controller images also ask for the Administrator password, because they restart once and sign back in by themselves.
 4. When the VM restarts and signs in as rmorgan, delete `C:\Setup` (the answers are in it) and take a snapshot.
 
 ## Notes
@@ -66,4 +65,4 @@ powershell -ExecutionPolicy Bypass -File C:\Setup\setup.ps1 -Role Standalone
 
 ## Testing
 
-The **Test the practice image** workflow (Actions tab, run by hand only) builds the standalone image on a GitHub Windows runner. It checks that the image starts at 0 points with at least 45 issues and no penalties. Then it runs the spoiler solver and checks that every issue and forensics answer scores, and that stopping IIS gives the penalty. The domain controller image restarts part-way through, which a GitHub runner can't do, so it is tested in VMware only.
+The **Test the practice image** workflow (Actions tab, run by hand only) builds the standalone image on a GitHub Windows runner. It checks that the image starts at 0 points with at least 45 issues and no penalties. Then it runs the spoiler solver and checks that every issue and forensics answer scores, and that stopping IIS gives the penalty. The combined and domain controller images restart part-way through, which a GitHub runner can't do, so they are tested in VMware only.

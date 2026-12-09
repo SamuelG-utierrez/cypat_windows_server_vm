@@ -21,7 +21,8 @@ $Root = 'C:\CyberPatriot'
 $cfgPath = Join-Path $Root 'config.json'
 if (-not (Test-Path -LiteralPath $cfgPath)) { Write-Host 'No C:\CyberPatriot\config.json. Run setup.ps1 first.'; exit 1 }
 $Config = Get-Content -LiteralPath $cfgPath -Raw | ConvertFrom-Json
-$IsDC = $Config.Role -eq 'DomainController'
+$IsDC = $Config.Role -in 'DomainController', 'Combined'
+$HasWeb = $Config.Role -in 'Standalone', 'Combined'
 
 # One run at a time (the task repeats every minute; a slow run must not pile up).
 $mutex = New-Object System.Threading.Mutex($false, 'Global\CyberPatriotPracticeScoring')
@@ -399,7 +400,8 @@ if ($IsDC) {
     $Penalties.Add(@{ Id = 'pen-ntds'; Pts = 10; Text = 'Critical service Active Directory Domain Services is not running'; Test = { -not (Test-Running 'NTDS') } })
     $Penalties.Add(@{ Id = 'pen-dns'; Pts = 10; Text = 'Critical service DNS Server is not running'; Test = { -not (Test-Running 'DNS') } })
     $Penalties.Add(@{ Id = 'pen-netlogon'; Pts = 10; Text = 'Critical service Netlogon is not running'; Test = { -not (Test-Running 'Netlogon') } })
-} else {
+}
+if ($HasWeb) {
     $Penalties.Add(@{ Id = 'pen-w3svc'; Pts = 10; Text = 'Critical service World Wide Web Publishing (IIS) is not running'; Test = { -not (Test-Running 'W3SVC') } })
     $Penalties.Add(@{ Id = 'pen-ftpsvc'; Pts = 10; Text = 'Critical service Microsoft FTP Service is not running'; Test = { -not (Test-Running 'FTPSVC') } })
     $Penalties.Add(@{ Id = 'pen-website'; Pts = 5; Text = 'The company website (Default Web Site, index.html) was removed'; Test = { -not (Get-IisSite 'Default Web Site') -or -not (Test-Path -LiteralPath 'C:\inetpub\wwwroot\index.html') } })
@@ -430,7 +432,8 @@ foreach ($q in @($Config.Forensics)) {
         if (-not (Test-Path -LiteralPath $q.File)) { continue }
         foreach ($line in (Get-Content -LiteralPath $q.File)) {
             if ($line -match '^\s*ANSWER:\s*(.*?)\s*$' -and $Matches[1] -and $Matches[1] -notmatch '<\s*Type Answer Here\s*>') {
-                if ((Get-AnswerHash $Matches[1]) -eq $q.Hash) { $fqDone.Add($q); break }
+                $hashes = @($q.Hashes) + @($q.Hash) | Where-Object { $_ }
+                if ($hashes -contains (Get-AnswerHash $Matches[1])) { $fqDone.Add($q); break }
             }
         }
     } catch { $errors.Add("forensics $($q.N): $($_.Exception.Message)") }

@@ -11,6 +11,8 @@
     -Role DomainController  Active Directory domain controller (cobaltridge.local) with DNS and
                             Group Policy. The VM restarts once part-way through, signs back in as
                             Administrator and carries on by itself.
+    -Role Combined          Both in one: the domain controller also runs the website and FTP site.
+                            Every issue from both images (shared ones once) and 8 forensics questions.
 
     When it finishes, the VM restarts and signs in as the competition user. The desktop has the
     README, the forensics questions and the Scoring Report (updated every minute by a scheduled
@@ -24,7 +26,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Standalone', 'DomainController')][string]$Role,
+    [ValidateSet('Standalone', 'DomainController', 'Combined')][string]$Role,
     [ValidateRange(1, 2)][int]$Stage = 1,
     [switch]$Yes,
     [switch]$NoRestart,
@@ -283,7 +285,8 @@ function Step-GpoVersion {
 
 # --- Checks before anything changes ------------------------------------------------------
 
-$IsDC = $Role -eq 'DomainController'
+$IsDC = $Role -in 'DomainController', 'Combined'
+$HasWeb = $Role -in 'Standalone', 'Combined'
 $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { Write-Host 'Run this from PowerShell opened as Administrator.' -ForegroundColor Red; exit 1 }
 if (-not [Environment]::Is64BitProcess) { Write-Host 'Use the normal 64-bit Windows PowerShell, not the x86 one.' -ForegroundColor Red; exit 1 }
@@ -296,10 +299,11 @@ if (-not (Test-Path -LiteralPath $scoringSource)) { Write-Host "scoring.ps1 must
 if ($Stage -eq 1) {
     if (Test-Path -LiteralPath (Join-Path $Root 'config.json')) { Write-Host 'This VM is already a practice image (C:\CyberPatriot\config.json exists). Revert your VMware snapshot to start over.' -ForegroundColor Red; exit 1 }
     if (-not $Role) {
-        Write-Host 'Which practice image?  1 = Standalone web/file server   2 = Domain controller'
-        $c = Read-Host 'Pick 1 or 2'
-        if ($c -eq '1') { $Role = 'Standalone' } elseif ($c -eq '2') { $Role = 'DomainController' } else { Write-Host 'Nothing changed.'; exit 1 }
-        $IsDC = $Role -eq 'DomainController'
+        Write-Host 'Which practice image?  1 = Standalone web/file server   2 = Domain controller   3 = Combined (both in one)'
+        $c = Read-Host 'Pick 1, 2 or 3'
+        if ($c -eq '1') { $Role = 'Standalone' } elseif ($c -eq '2') { $Role = 'DomainController' } elseif ($c -eq '3') { $Role = 'Combined' } else { Write-Host 'Nothing changed.'; exit 1 }
+        $IsDC = $Role -in 'DomainController', 'Combined'
+        $HasWeb = $Role -in 'Standalone', 'Combined'
     }
     if ($IsDC -and (Get-CimInstance Win32_ComputerSystem).PartOfDomain) { Write-Host 'This VM is already joined to a domain. Use a fresh Windows Server install.' -ForegroundColor Red; exit 1 }
     if (-not $Yes) {
@@ -332,7 +336,7 @@ if ($Stage -eq 1) {
     Step 'Installing roles and features (this takes several minutes)'
     $features = @('FS-SMB1', 'Telnet-Client', 'PowerShell-V2')
     if ($IsDC) { $features += @('AD-Domain-Services', 'DNS', 'GPMC', 'RSAT-AD-PowerShell', 'RSAT-DNS-Server') }
-    else { $features += @('Web-Server', 'Web-Ftp-Server', 'Web-Mgmt-Console', 'Web-Asp-Net45', 'Web-Dir-Browsing') }
+    if ($HasWeb) { $features += @('Web-Server', 'Web-Ftp-Server', 'Web-Mgmt-Console', 'Web-Asp-Net45', 'Web-Dir-Browsing') }
     foreach ($f in $features) {
         try {
             $r = Install-WindowsFeature -Name $f -IncludeManagementTools -ErrorAction Stop -WarningAction SilentlyContinue
@@ -347,7 +351,7 @@ if ($Stage -eq 1) {
         Set-Reg $wl 'DefaultUserName' 'Administrator' 'String'
         Set-Reg $wl 'DefaultDomainName' $NetBios 'String'
         Set-Reg $wl 'DefaultPassword' $AdminPassword 'String'
-        $next = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$SetupDir\setup.ps1`" -Role DomainController -Stage 2 -Yes"
+        $next = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$SetupDir\setup.ps1`" -Role $Role -Stage 2 -Yes"
         if ($NoRestart) { $next += ' -NoRestart' }
         Set-Reg 'SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce' 'CyberPatriotSetup' $next 'String'
         $sec = ConvertTo-SecureString $AdminPassword -AsPlainText -Force
@@ -638,7 +642,8 @@ if ($IsDC) {
     Start-Sleep -Seconds 5
     if (-not (Get-MpComputerStatus).RealTimeProtectionEnabled) { $Script:Planted.Add('def-realtime') }
     if ("$(Get-Reg 'SYSTEM\CurrentControlSet\Services\NTDS\Parameters' 'LDAPServerIntegrity')" -eq '1' -and -not $Script:Planted.Contains('ad-ldapsign')) { $Script:Planted.Add('ad-ldapsign') }
-} else {
+}
+if ($HasWeb) {
     Step 'Website and FTP site'
     $appcmd = "$env:SystemRoot\System32\inetsrv\appcmd.exe"
     Plant '' 'company website' {
@@ -686,12 +691,12 @@ $Forensics = New-Object System.Collections.Generic.List[object]
 $desk = 'C:\Users\Public\Desktop'
 [void][IO.Directory]::CreateDirectory($desk)
 function Add-Question {
-    param([string]$Question, [string]$Examples, [string]$Answer)
+    param([string]$Question, [string]$Examples, [string[]]$Answers)
     $n = $Forensics.Count + 1
     $file = Join-Path $desk "Forensics Question $n.txt"
     $text = @("Forensics Question $n", '', $Question, '', 'EXAMPLES:', $Examples, '', 'ANSWER: <Type Answer Here>')
     Set-Content -LiteralPath $file -Value $text
-    $Forensics.Add([ordered]@{ N = $n; File = $file; Hash = (Get-AnswerHash $salt $Answer) })
+    $Forensics.Add([ordered]@{ N = $n; File = $file; Hashes = @($Answers | ForEach-Object { Get-AnswerHash $salt $_ }) })
     Write-Host "  [ok]      Forensics Question $n" -ForegroundColor Green
 }
 try {
@@ -706,9 +711,28 @@ try {
 } catch { }
 if ($Script:Planted.Contains('bd-task')) { Add-Question 'A scheduled task added by an attacker tries to reach a remote computer when anyone signs in. What IP address does it connect to?' '203.0.113.5' '198.51.100.73' }
 if ($IsDC -and $Script:Planted.Contains('gpo-rogue')) { Add-Question 'One Group Policy object in this domain turns off Microsoft Defender real-time protection. What is the name of that GPO?' 'Default Domain Policy' 'Workstation Updates' }
-if (-not $IsDC -and $Script:Planted.Contains('sw-john')) {
+if ($HasWeb -and $Script:Planted.Contains('sw-john')) {
     $h = (Get-FileHash -LiteralPath 'C:\Tools\john-1.9.0-jumbo\run\john.exe' -Algorithm SHA256).Hash
     Add-Question 'A password cracker was left on this server. What is the SHA-256 hash of its main program, C:\Tools\john-1.9.0-jumbo\run\john.exe?' '9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08' $h
+}
+if ($Role -eq 'Combined') {
+    if ($Script:Planted.Contains('web-shell')) {
+        try {
+            Invoke-Exe "$env:SystemRoot\System32\icacls.exe" @('C:\inetpub\wwwroot\uploads\img_upload.aspx', '/setowner', "$NetBios\dreed")
+            Add-Question 'Which user account owns the web shell file that was uploaded to the website (C:\inetpub\wwwroot\uploads\img_upload.aspx)? Give the username only.' 'jsmith' @('dreed', "$NetBios\dreed")
+        } catch { Write-Host "  [skipped] question about the web shell owner: $($_.Exception.Message)" -ForegroundColor Yellow }
+    }
+    try {
+        $hist = 'C:\Users\Administrator\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine'
+        [void][IO.Directory]::CreateDirectory($hist)
+        Add-Content -LiteralPath (Join-Path $hist 'ConsoleHost_history.txt') -Value 'Get-ADUser -Filter *', 'cd C:\Tools', 'Invoke-WebRequest -Uri http://files.cobalt-mirror.example/tools/john-1.9.0-jumbo-win64.zip -OutFile C:\Tools\john.zip', 'Expand-Archive C:\Tools\john.zip C:\Tools', 'Remove-Item C:\Tools\john.zip'
+        Add-Question 'Someone downloaded a password cracker to this server with PowerShell. What is the full URL it was downloaded from?' 'http://example.com/files/tool.zip' @('http://files.cobalt-mirror.example/tools/john-1.9.0-jumbo-win64.zip', 'files.cobalt-mirror.example/tools/john-1.9.0-jumbo-win64.zip')
+    } catch { Write-Host "  [skipped] question about the PowerShell history: $($_.Exception.Message)" -ForegroundColor Yellow }
+    try {
+        [void][IO.Directory]::CreateDirectory('C:\inetpub\ftproot\invoices')
+        Set-Content -LiteralPath 'C:\inetpub\ftproot\invoices\INV-20447.txt' -Value 'Vendor note (scrambled so nobody can read it):', 'GUR ONPXHC NPPBHAG CNFFJBEQ VF TENAVGR42'
+        Add-Question 'A vendor left a scrambled note on the FTP site (invoices\INV-20447.txt). Unscramble it. What password does it give?' 'HUNTER7' 'GRANITE42'
+    } catch { }
 }
 
 # --- README -----------------------------------------------------------------------------
@@ -722,7 +746,11 @@ $adminBlock = (@($People | Where-Object { $_.Kind -eq 'Admin' }) | ForEach-Objec
         "$label`n`tpassword: $($_.Pw)"
     }) -join "`n"
 $userBlock = (@($People | Where-Object { $_.Kind -eq 'User' }) + $(if ($IsDC) { $ServiceAccounts } else { @() }) | ForEach-Object { $_.Name }) -join "`n"
-if ($IsDC) {
+if ($Role -eq 'Combined') {
+    $imageName = 'Windows Server 2022 - Domain Controller and Web Server'
+    $scenario = "This server is the domain controller for <b>$Domain</b> (Active Directory and DNS for the whole company), and it also hosts the public website of $Company (IIS, <b>Default Web Site</b>) and the <b>Vendors</b> FTP site, where freight vendors upload invoices with their own accounts. Anonymous FTP must not be allowed. The previous IT contractor (Dana Reed) left suddenly, and the security team believes she left ways back in. Administrators manage the server over Remote Desktop. The <b>Public</b> share holds the employee handbook and must stay available to employees (read only)."
+    $critical = '<li>Active Directory Domain Services and DNS (cobaltridge.local)</li><li>IIS website <b>Default Web Site</b> (index.html must stay)</li><li>IIS FTP site <b>Vendors</b> (vendors sign in with their own accounts; no anonymous access)</li><li>Remote Desktop for administrators</li><li>SMB file share <b>Public</b> (employees read it; nobody but administrators changes it)</li><li>Service accounts <b>svc_sql</b> and <b>svc_web</b> are used by the database and intranet servers. Keep them.</li>'
+} elseif ($IsDC) {
     $imageName = 'Windows Server 2022 - Domain Controller'
     $scenario = "$Company has just promoted this server to be the domain controller for <b>$Domain</b>. It runs Active Directory and DNS for the whole company, so both must keep working. The previous IT contractor (Dana Reed) left suddenly, and the security team believes she left ways back in. Administrators manage the server over Remote Desktop. Company file shares are on this server: the <b>Public</b> share holds the handbook and must stay available to employees (read only)."
     $critical = '<li>Active Directory Domain Services and DNS (cobaltridge.local)</li><li>Remote Desktop for administrators</li><li>SMB file share <b>Public</b> (employees read it; nobody but administrators changes it)</li><li>Service accounts <b>svc_sql</b> and <b>svc_web</b> are used by the database and intranet servers. Keep them.</li>'
