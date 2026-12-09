@@ -1,0 +1,88 @@
+name: Test the practice image
+
+# Manual only: Actions tab > "Test the practice image" > Run workflow. It never runs on push,
+# so nothing starts unless you are there to watch it. About 15-20 minutes on a Windows runner.
+#
+# Builds the STANDALONE image on a throwaway GitHub runner, checks it starts at 0 with at
+# least 45 issues and no penalties, runs the spoiler solver, and checks that every issue and
+# forensics answer then scores. The domain controller image needs a restart part-way through,
+# which a GitHub runner cannot do, so test that one in VMware.
+on:
+  workflow_dispatch:
+
+jobs:
+  parse:
+    name: Parse, size and ASCII checks
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Parse every script with Windows PowerShell 5.1
+        run: |
+          $bad = 0
+          foreach ($f in Get-ChildItem -Path . -Filter *.ps1 -Recurse -File) {
+            $tokens = $null; $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$errors)
+            foreach ($e in $errors) { Write-Host "::error file=$($f.Name),line=$($e.Extent.StartLineNumber)::$($e.Message)"; $bad++ }
+            Write-Host "$($f.Name): $($errors.Count) parse errors"
+          }
+          foreach ($f in Get-ChildItem -Path . -Filter *.ps1 -File) {
+            $text = [IO.File]::ReadAllText($f.FullName)
+            $size = ($text -replace "`r?`n", "`r`n").Length
+            if ($size -gt 131072) { Write-Host "::error file=$($f.Name)::$size characters; the VM clipboard stops at 131072"; $bad++ }
+            if ($text -match '[^\x00-\x7F]') { Write-Host "::error file=$($f.Name)::non-ASCII character"; $bad++ }
+            Write-Host ('{0}: {1:N0} characters' -f $f.Name, $size)
+          }
+          if ($bad) { exit 1 }
+
+  standalone:
+    name: Build, score, solve, score (standalone)
+    needs: parse
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build the standalone image (setup.ps1)
+        timeout-minutes: 25
+        run: powershell -ExecutionPolicy Bypass -File .\setup.ps1 -Role Standalone -Yes -NoRestart
+
+      - name: Score right after building (at least 45 issues, nothing fixed, no penalties)
+        if: always()
+        timeout-minutes: 5
+        run: powershell -ExecutionPolicy Bypass -File .\tests\assert.ps1 -Stage Before
+
+      - name: Fix everything (tests/solve.ps1, the spoiler solver)
+        if: always()
+        timeout-minutes: 15
+        run: powershell -ExecutionPolicy Bypass -File .\tests\solve.ps1
+
+      - name: Score after fixing (every issue and forensics answer, no penalties)
+        if: always()
+        timeout-minutes: 5
+        run: powershell -ExecutionPolicy Bypass -File .\tests\assert.ps1 -Stage After
+
+      - name: Stop IIS and expect the critical-service penalty
+        if: always()
+        timeout-minutes: 5
+        run: |
+          Stop-Service -Name W3SVC -Force
+          powershell -ExecutionPolicy Bypass -File .\tests\assert.ps1 -Stage Penalty
+          $code = $LASTEXITCODE
+          Start-Service -Name W3SVC
+          exit $code
+
+      - name: Save the reports and setup logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: standalone-image
+          path: C:\CyberPatriot
+          retention-days: 7
