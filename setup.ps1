@@ -30,7 +30,8 @@ param(
     [ValidateRange(1, 2)][int]$Stage = 1,
     [switch]$Yes,
     [switch]$NoRestart,
-    [string]$AdminPassword
+    [string]$AdminPassword,
+    [switch]$AfterRestart
 )
 
 $ErrorActionPreference = 'Continue'
@@ -337,16 +338,35 @@ if ($Stage -eq 1) {
     $features = @('FS-SMB1', 'Telnet-Client', 'PowerShell-V2')
     if ($IsDC) { $features += @('AD-Domain-Services', 'DNS', 'GPMC', 'RSAT-AD-PowerShell', 'RSAT-DNS-Server') }
     if ($HasWeb) { $features += @('Web-Server', 'Web-Ftp-Server', 'Web-Mgmt-Console', 'Web-Asp-Net45', 'Web-Dir-Browsing') }
+    $restartNeeded = $false
     foreach ($f in $features) {
         try {
             $r = Install-WindowsFeature -Name $f -IncludeManagementTools -ErrorAction Stop -WarningAction SilentlyContinue
+            if ("$($r.RestartNeeded)" -ne 'No') { $restartNeeded = $true }
             Write-Host "  [ok]      $f ($($r.ExitCode))" -ForegroundColor Green
         } catch { Write-Host "  [skipped] $f : $($_.Exception.Message)" -ForegroundColor Yellow }
     }
 
     if ($IsDC) {
-        Step "Creating the domain $Domain (the VM restarts when this finishes)"
         $wl = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+        # The domain tools (Install-ADDSForest) only work once the role installs above are finished,
+        # which can take a restart. Restart, sign back in as the local Administrator, and carry on here.
+        Import-Module ADDSDeployment -ErrorAction SilentlyContinue
+        if (-not $AfterRestart -and ($restartNeeded -or -not (Get-Command Install-ADDSForest -ErrorAction SilentlyContinue))) {
+            Step 'Restarting to finish the role installs (setup carries on by itself)'
+            Set-Reg $wl 'AutoAdminLogon' '1' 'String'
+            Set-Reg $wl 'DefaultUserName' 'Administrator' 'String'
+            Set-Reg $wl 'DefaultDomainName' $env:COMPUTERNAME 'String'
+            Set-Reg $wl 'DefaultPassword' $AdminPassword 'String'
+            # Double quotes: RunOnce starts this without PowerShell, so single quotes would stay in the password.
+            $again = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$SetupDir\setup.ps1`" -Role $Role -Stage 1 -AfterRestart -Yes -AdminPassword `"$AdminPassword`""
+            if ($NoRestart) { $again += ' -NoRestart' }
+            Set-Reg 'SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce' 'CyberPatriotSetup' $again 'String'
+            Stop-Transcript | Out-Null
+            if (-not $NoRestart) { Restart-Computer -Force }
+            exit 0
+        }
+        Step "Creating the domain $Domain (the VM restarts when this finishes)"
         Set-Reg $wl 'AutoAdminLogon' '1' 'String'
         Set-Reg $wl 'DefaultUserName' 'Administrator' 'String'
         Set-Reg $wl 'DefaultDomainName' $NetBios 'String'
@@ -356,7 +376,20 @@ if ($Stage -eq 1) {
         Set-Reg 'SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce' 'CyberPatriotSetup' $next 'String'
         $sec = ConvertTo-SecureString $AdminPassword -AsPlainText -Force
         Stop-Transcript | Out-Null
-        Install-ADDSForest -DomainName $Domain -DomainNetbiosName $NetBios -InstallDns -SafeModeAdministratorPassword $sec -Force -NoRebootOnCompletion:$NoRestart -WarningAction SilentlyContinue
+        try {
+            Import-Module ADDSDeployment -ErrorAction Stop
+            Install-ADDSForest -DomainName $Domain -DomainNetbiosName $NetBios -InstallDns -SafeModeAdministratorPassword $sec -Force -NoRebootOnCompletion:$NoRestart -WarningAction SilentlyContinue -ErrorAction Stop | Out-Null
+        } catch {
+            # Keep the reason on screen and on disk: this window would otherwise close with it.
+            $msg = "Creating the domain failed: $($_.Exception.Message)"
+            Set-Content -LiteralPath (Join-Path $Root 'setup-error.log') -Value $msg
+            Write-Host $msg -ForegroundColor Red
+            Write-Host "This is also saved in $Root\setup-error.log. Fix the cause, then run this again:" -ForegroundColor Red
+            Write-Host "  powershell -ExecutionPolicy Bypass -File $SetupDir\setup.ps1 -Role $Role -Yes -AfterRestart -AdminPassword <Administrator password>" -ForegroundColor Red
+            Remove-RegValue 'SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce' 'CyberPatriotSetup'
+            Read-Host 'Press Enter to close this window'
+            exit 1
+        }
         exit 0
     }
 }
@@ -803,21 +836,21 @@ New-Shortcut (Join-Path $desk 'Scoring Report.lnk') (Join-Path $Root 'ScoringRep
 
 Step 'Scoring engine'
 Copy-Item -LiteralPath $scoringSource -Destination (Join-Path $Root 'scoring.ps1') -Force
-$config = [ordered]@{
-    Role            = $Role
-    ImageName       = $imageName
-    Domain          = $Domain
-    DomainDN        = $Script:DomainDN
-    DomainSid       = $DomainSid
-    MainUser        = $MainUser
-    AuthorizedUsers = $authorized
-    Planted         = @($Script:Planted)
-    Forensics       = @($Forensics)
-    Salt            = $salt
-    LdavisPwdTicks  = "$Script:ldavisTicks"
-    RogueGpo        = $Script:RogueGpo
-    SetupTime       = (Get-Date).ToUniversalTime().ToString('o')
-}
+# Built key by key: as one [ordered]@{ } literal this crashed on a real build ("Argument types do not match").
+$config = New-Object System.Collections.Specialized.OrderedDictionary
+$config['Role'] = $Role
+$config['ImageName'] = $imageName
+$config['Domain'] = $Domain
+$config['DomainDN'] = $Script:DomainDN
+$config['DomainSid'] = $DomainSid
+$config['MainUser'] = $MainUser
+$config['AuthorizedUsers'] = @($authorized)
+$config['Planted'] = @($Script:Planted)
+$config['Forensics'] = @($Forensics)
+$config['Salt'] = $salt
+$config['LdavisPwdTicks'] = [string]$Script:ldavisTicks
+$config['RogueGpo'] = [string]$Script:RogueGpo
+$config['SetupTime'] = (Get-Date).ToUniversalTime().ToString('o')
 $cfgFile = Join-Path $Root 'config.json'
 $config | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $cfgFile -Encoding UTF8
 
@@ -830,7 +863,7 @@ if (Test-Path -LiteralPath $base) {
     $drop = @($b.Found) + @(@($b.Errors) | ForEach-Object { ($_ -split ':')[0] })
     foreach ($d in $drop) { if ($Script:Planted.Remove($d)) { Write-Host "  [dropped] $d (already fixed or not checkable on this machine)" -ForegroundColor Yellow } }
     foreach ($p in @($b.Penalties)) { Write-Host "  [warning] penalty at the start: $p" -ForegroundColor Yellow }
-    $config.Planted = @($Script:Planted)
+    $config['Planted'] = @($Script:Planted)
     $config | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $cfgFile -Encoding UTF8
     Remove-Item -LiteralPath $base -Force
 }
