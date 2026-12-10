@@ -17,7 +17,13 @@ Copy-Item -LiteralPath (Join-Path $cd 'setup.ps1'), (Join-Path $cd 'scoring.ps1'
 Remove-Item -LiteralPath 'C:\Windows\Panther\unattend.xml', 'C:\Windows\Panther\Unattend\unattend.xml' -Force -ErrorAction SilentlyContinue
 
 # VMware Tools: copy and paste, drag and drop, and lets build-vm.ps1 see when setup is done.
-$tools = Get-PSDrive -PSProvider FileSystem | ForEach-Object { Join-Path $_.Root 'setup64.exe' } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+# Newer Tools discs have only setup.exe (so does the Windows disc), so find the Tools disc by its
+# label or its .msi first, then take setup64.exe if it has one, else setup.exe.
+$discs = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=5' -ErrorAction SilentlyContinue)
+Write-Host "CD/DVD drives: $(@($discs | ForEach-Object { "$($_.DeviceID) [$($_.VolumeName)]" }) -join ', ')"
+$toolsDisc = $discs | Where-Object { $_.VolumeName -match 'VMware Tools' -or (Test-Path -LiteralPath "$($_.DeviceID)\VMware Tools64.msi") } | Select-Object -First 1
+$tools = $null
+if ($toolsDisc) { $tools = @("$($toolsDisc.DeviceID)\setup64.exe", "$($toolsDisc.DeviceID)\setup.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1 }
 if ($tools) {
     Write-Host 'Installing VMware Tools...'
     Start-Process -FilePath $tools -ArgumentList '/S /v "/qn REBOOT=R"' -Wait
