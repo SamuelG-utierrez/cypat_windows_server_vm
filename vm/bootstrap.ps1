@@ -12,6 +12,7 @@ $cfg = Get-Content -LiteralPath (Join-Path $cd 'cp-config.json') -Raw | ConvertF
 
 # The setup files go where setup.ps1 deletes them when it finishes (they hold the answers).
 Copy-Item -LiteralPath (Join-Path $cd 'setup.ps1'), (Join-Path $cd 'scoring.ps1') -Destination 'C:\CyberPatriot\setup' -Force
+if (Test-Path -LiteralPath (Join-Path $cd 'extras.ps1')) { Copy-Item -LiteralPath (Join-Path $cd 'extras.ps1') -Destination 'C:\CyberPatriot\setup' -Force }
 
 # The answer file holds the Administrator password; it is not needed any more.
 Remove-Item -LiteralPath 'C:\Windows\Panther\unattend.xml', 'C:\Windows\Panther\Unattend\unattend.xml' -Force -ErrorAction SilentlyContinue

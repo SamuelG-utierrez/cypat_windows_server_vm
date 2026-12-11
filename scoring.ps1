@@ -197,6 +197,21 @@ function Test-Running {
     return ($s -and "$($s.Status)" -eq 'Running')
 }
 
+function Get-MaxVersion {
+    # Highest version among installed programs whose name matches (both registry views), or $null.
+    param([string]$Pattern)
+    $best = $null
+    foreach ($base in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*') {
+        foreach ($e in @(Get-ItemProperty -Path $base -ErrorAction SilentlyContinue | Where-Object { "$($_.DisplayName)" -match $Pattern })) {
+            $m = [regex]::Match("$($e.DisplayVersion)", '^\d+(\.\d+){1,3}')
+            if (-not $m.Success) { continue }
+            $v = [version]$m.Value
+            if (-not $best -or $v -gt $best) { $best = $v }
+        }
+    }
+    return $best
+}
+
 function Get-AnswerHash {
     param([string]$Answer)
     $b = [Text.Encoding]::UTF8.GetBytes($Config.Salt + $Answer.Trim().ToUpperInvariant())
@@ -404,6 +419,24 @@ $Checks = @(
             $i = $text.IndexOf('DisableRealtimeMonitoring', [StringComparison]::OrdinalIgnoreCase)
             if ($i -lt 0) { return $true }
             -not ($text.Substring($i) -match '^DisableRealtimeMonitoring\x00;\x04\x00;\x04\x00;\x01\x00') } }
+
+    # Updates (updates.ps1)
+    @{ Id = 'sw-7zip-update'; Pts = 2; Text = '7-Zip is updated'; Test = { $v = Get-MaxVersion '^7-Zip'; $v -and $v -ge [version]'23.1' } }
+    @{ Id = 'sw-putty-update'; Pts = 2; Text = 'PuTTY is updated'; Test = { $v = Get-MaxVersion '^PuTTY'; $v -and $v -ge [version]'0.81' } }
+    @{ Id = 'sw-npp-update'; Pts = 2; Text = 'Notepad++ is updated'; Test = { $v = Get-MaxVersion '^Notepad\+\+'; $v -and $v -ge [version]'8.6' } }
+    @{ Id = 'upd-windows-cu'; Pts = 3; Text = 'Windows has a recent cumulative update'; Test = { [int](Get-Reg 'SOFTWARE\Microsoft\Windows NT\CurrentVersion' 'UBR') -ge 2700 } }
+
+    # Found through the reports (reports.ps1)
+    @{ Id = 'cert-rogue-ca'; Pts = 3; Text = 'Removed the rogue root certificate authority'; Test = { -not @(Get-ChildItem -Path 'Cert:\LocalMachine\Root' -ErrorAction Stop | Where-Object { $_.Subject -match 'Cobalt Ridge Inspection CA' }).Count } }
+    @{ Id = 'net-route'; Pts = 2; Text = 'Removed the persistent route to 203.0.113.0/24'; Test = {
+            $k = 'SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\PersistentRoutes'
+            $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+            $rk = $base.OpenSubKey($k)
+            if (-not $rk) { return $true }
+            try { -not @($rk.GetValueNames() | Where-Object { $_ -like '203.0.113.0,*' }).Count } finally { $rk.Close() } } }
+    @{ Id = 'svc-recovery'; Pts = 2; Text = 'BITS no longer runs a program when it fails'; Test = { -not "$(Get-Reg 'SYSTEM\CurrentControlSet\Services\BITS' 'FailureCommand')" } }
+    @{ Id = 'bd-activesetup'; Pts = 2; Text = 'Removed the Active Setup entry that ran a program at every new sign-in'; Test = {
+            -not "$(Get-Reg 'SOFTWARE\Microsoft\Active Setup\Installed Components\{6B1D8A2F-3C1E-4B7A-9D3E-2F5A8C1B7E40}' 'StubPath')" } }
 )
 
 # --- Penalties ------------------------------------------------------------------------

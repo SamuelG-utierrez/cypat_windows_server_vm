@@ -64,7 +64,7 @@ if (-not (Test-Path -LiteralPath $toolsIso)) {
 }
 if (-not $toolsIso) { $toolsIso = $null; Say 'VMware Tools disc (windows.iso) not found: the VM is built without Tools, and you take the snapshot yourself at the end.' Yellow }
 if (Test-Path -LiteralPath $vmx) { Say "A VM already exists at $VmFolder. Delete it in VMware (Manage > Delete from Disk) or use -VmFolder." Red; exit 1 }
-foreach ($f in 'setup.ps1', 'scoring.ps1', 'vm\bootstrap.ps1') {
+foreach ($f in 'setup.ps1', 'scoring.ps1', 'vm\bootstrap.ps1', 'vm\extras.ps1') {
     if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $f))) { Say "$f is missing. Keep build-vm.ps1 in the downloaded repository folder." Red; exit 1 }
 }
 
@@ -94,6 +94,7 @@ $discDir = Join-Path $buildDir 'disc'
 [void][IO.Directory]::CreateDirectory($discDir)
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'setup.ps1'), (Join-Path $PSScriptRoot 'scoring.ps1') -Destination $discDir -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'vm\bootstrap.ps1') -Destination (Join-Path $discDir 'cp-bootstrap.ps1') -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'vm\extras.ps1') -Destination (Join-Path $discDir 'extras.ps1') -Force
 [ordered]@{ Role = $Role; AdminPassword = $adminPw } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $discDir 'cp-config.json') -Encoding ASCII
 
 $xmlPw = [Security.SecurityElement]::Escape($adminPw)

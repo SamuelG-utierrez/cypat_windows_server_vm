@@ -91,6 +91,14 @@ Only issues that `setup.ps1` managed to plant on your VM are scored; the Scoring
 | DNS zone transfers are no longer allowed to any server | 2 | Domain controller, Combined | Zone transfers: off or name servers only. |
 | DNS zone accepts only secure dynamic updates | 2 | Domain controller, Combined | Dynamic updates: Secure only. |
 | Rogue Group Policy that turned Defender off no longer applies | 3 | Domain controller, Combined | Unlink or delete the "Workstation Updates" GPO. |
+| 7-Zip is updated (planted 19.00) | 2 | All (extras) | updates.ps1, or install the latest 7-Zip. |
+| PuTTY is updated (planted 0.76) | 2 | All (extras) | updates.ps1, or install the latest PuTTY. |
+| Notepad++ is updated (planted 8.1.9.3) | 2 | All (extras) | updates.ps1, or install the latest Notepad++. |
+| Windows has a recent cumulative update (build 20348.2700 or later) | 3 | All (extras) | updates.ps1 (Windows Update), then restart. |
+| Removed the rogue root certificate authority | 3 | All (extras) | reports.ps1 'Trusted root certificates' flags "Cobalt Ridge Inspection CA"; delete it from Local Computer > Trusted Root Certification Authorities. |
+| Removed the persistent route to 203.0.113.0/24 | 2 | All (extras) | reports.ps1 'Static routes'; `route delete 203.0.113.0`. |
+| BITS no longer runs a program when it fails | 2 | All (extras) | reports.ps1 'Service recovery actions'; services.msc > BITS > Recovery, or `sc failure BITS command= ""` (clear the program). |
+| Removed the Active Setup entry that ran a program at every new sign-in | 2 | All (extras) | reports.ps1 'Active Setup'; delete HKLM\SOFTWARE\Microsoft\Active Setup\Installed Components\{6B1D8A2F-3C1E-4B7A-9D3E-2F5A8C1B7E40}. |
 
 Forensics questions (5 points each):
 
@@ -104,7 +112,11 @@ Forensics questions (5 points each):
 | Owner of the web shell img_upload.aspx | dreed | Combined |
 | URL in the Administrator's PowerShell history (PSReadLine) | http://files.cobalt-mirror.example/tools/john-1.9.0-jumbo-win64.zip | Combined |
 | ROT13 note on the FTP site (invoices\INV-20447.txt) | GRANITE42 | Combined |
+| Host and port inside C:\ProgramData\SysCache\cache.dat (forensics.ps1 option 23, strings) | cdn-sync.cobaltupdate.example:8443 | All (extras) |
+| File with VPN keys inside Handbook\old_forms.zip (option 22, zip listing) | vpn_keys_q3.txt | All (extras) |
+| Account someone tried to sign in to with a wrong password (option 13, logon history) | apatel | All (extras) |
+| Name of the rogue root certificate authority (option 25, certificates) | Cobalt Ridge Inspection CA | All (extras) |
 
 Penalties: removing an authorized user (-5 each), the competition user rmorgan losing administrator rights (-5), removing the Public share (-5); with the website (standalone, combined): stopping IIS or the FTP service (-10 each) or removing the website or the Vendors FTP site (-5); with Active Directory (domain controller, combined): stopping AD DS, DNS or Netlogon (-10 each).
 
-Totals if everything plants: standalone 75 issues (149 points) + 4 forensics, domain controller 79 issues (157 points) + 4 forensics, combined 85 issues (170 points) + 8 forensics.
+Totals if everything plants, with the extras (vm/extras.ps1): standalone 83 issues (167 points) + 8 forensics, domain controller 87 issues (175 points) + 8 forensics, combined 93 issues (188 points) + 12 forensics. Without the extras: 75/149 + 4, 79/157 + 4, 85/170 + 8.

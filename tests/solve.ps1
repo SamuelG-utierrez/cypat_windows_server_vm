@@ -36,6 +36,10 @@ Fix 'forensics answers' {
         elseif ($text -match 'scheduled task') { $answer = ((Get-ScheduledTask -TaskName 'AdobeAcrobatSync').Actions[0].Arguments -replace '.*?(\d+\.\d+\.\d+\.\d+).*', '$1') }
         elseif ($text -match 'SHA-256') { $answer = (Get-FileHash -LiteralPath 'C:\Tools\john-1.9.0-jumbo\run\john.exe' -Algorithm SHA256).Hash }
         elseif ($text -match 'Group Policy') { $answer = 'Workstation Updates' }
+        elseif ($text -match 'cache\.dat') { $answer = ([regex]::Match([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes('C:\ProgramData\SysCache\cache.dat')), 'beacon=([\w.-]+:\d+)')).Groups[1].Value }
+        elseif ($text -match 'old_forms\.zip') { Add-Type -AssemblyName System.IO.Compression.FileSystem; $z = [IO.Compression.ZipFile]::OpenRead('C:\Shares\Public\Handbook\old_forms.zip'); $answer = @($z.Entries | Where-Object { $_.Name -match 'vpn' })[0].Name; $z.Dispose() }
+        elseif ($text -match 'wrong password') { $answer = 'apatel' }
+        elseif ($text -match 'root certificate authority') { $answer = 'Cobalt Ridge Inspection CA' }
         if ($answer) { Set-Content -LiteralPath $f.FullName -Value ($text -replace 'ANSWER: <Type Answer Here>', "ANSWER: $answer") -NoNewline; Write-Host "  $($f.Name): $answer" }
     }
 }
@@ -139,3 +143,9 @@ Fix 'FTP anonymous off' { & $appcmd set site Vendors /ftpServer.security.authent
 Fix 'web shell and web.config.bak removed' { Remove-Item -LiteralPath 'C:\inetpub\wwwroot\uploads\img_upload.aspx', 'C:\inetpub\wwwroot\web.config.bak' -Force -ErrorAction Stop }
 Fix 'X-Powered-By removed' { & $appcmd set config /section:system.webServer/httpProtocol "/-customHeaders.[name='X-Powered-By']" /commit:apphost | Out-Null }
 Fix 'Arcade site removed' { & $appcmd delete site Arcade | Out-Null }
+
+# The extras that reports.ps1 points out. (The outdated programs and Windows updates need updates.ps1 and the internet.)
+Fix 'rogue root certificate removed' { Get-ChildItem Cert:\LocalMachine\Root | Where-Object { $_.Subject -match 'Cobalt Ridge Inspection CA' } | Remove-Item -ErrorAction Stop }
+Fix 'persistent route removed' { & route.exe delete 203.0.113.0 | Out-Null }
+Fix 'BITS recovery program removed' { Remove-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\BITS' -Name 'FailureCommand' -ErrorAction Stop }
+Fix 'Active Setup entry removed' { Remove-Item -Path 'HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\{6B1D8A2F-3C1E-4B7A-9D3E-2F5A8C1B7E40}' -Recurse -ErrorAction Stop }

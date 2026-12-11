@@ -333,6 +333,9 @@ if ($Stage -eq 1) {
     if ($PSScriptRoot -ne $SetupDir) {
         Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $SetupDir 'setup.ps1') -Force
         Copy-Item -LiteralPath $scoringSource -Destination (Join-Path $SetupDir 'scoring.ps1') -Force
+        $ex = Join-Path $PSScriptRoot 'extras.ps1'
+        if (-not (Test-Path -LiteralPath $ex)) { $ex = Join-Path $PSScriptRoot 'vm\extras.ps1' }
+        if (Test-Path -LiteralPath $ex) { Copy-Item -LiteralPath $ex -Destination (Join-Path $SetupDir 'extras.ps1') -Force }
     }
     Step 'Installing roles and features (this takes several minutes)'
     $features = @('FS-SMB1', 'Telnet-Client', 'PowerShell-V2')
@@ -854,6 +857,14 @@ $config['SetupTime'] = (Get-Date).ToUniversalTime().ToString('o')
 $cfgFile = Join-Path $Root 'config.json'
 $config | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $cfgFile -Encoding UTF8
 
+# Issues that need the toolkit's other tools (updates, reports, forensics); extras.ps1 adds them to config.json.
+$extras = Join-Path $PSScriptRoot 'extras.ps1'
+if (-not (Test-Path -LiteralPath $extras)) { $extras = Join-Path $PSScriptRoot 'vm\extras.ps1' }
+if (Test-Path -LiteralPath $extras) {
+    Step 'Extra issues for updates.ps1, reports.ps1 and forensics.ps1'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $extras -FromSetup
+}
+
 # Baseline: anything already "fixed" (or not checkable here) right after planting is dropped,
 # so the image starts at zero and every point is earned.
 $base = Join-Path $Root 'baseline.json'
@@ -861,8 +872,15 @@ $base = Join-Path $Root 'baseline.json'
 if (Test-Path -LiteralPath $base) {
     $b = Get-Content -LiteralPath $base -Raw | ConvertFrom-Json
     $drop = @($b.Found) + @(@($b.Errors) | ForEach-Object { ($_ -split ':')[0] })
-    foreach ($d in $drop) { if ($Script:Planted.Remove($d)) { Write-Host "  [dropped] $d (already fixed or not checkable on this machine)" -ForegroundColor Yellow } }
     foreach ($p in @($b.Penalties)) { Write-Host "  [warning] penalty at the start: $p" -ForegroundColor Yellow }
+    # Re-read config.json: extras.ps1 added issues and questions to it.
+    $cur = Get-Content -LiteralPath $cfgFile -Raw | ConvertFrom-Json
+    $Script:Planted = New-Object System.Collections.Generic.List[string]
+    foreach ($id in @($cur.Planted)) {
+        if ($drop -contains $id) { Write-Host "  [dropped] $id (already fixed or not checkable on this machine)" -ForegroundColor Yellow } else { $Script:Planted.Add("$id") }
+    }
+    $Forensics = @($cur.Forensics)
+    $config['Forensics'] = @($Forensics)
     $config['Planted'] = @($Script:Planted)
     $config | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $cfgFile -Encoding UTF8
     Remove-Item -LiteralPath $base -Force

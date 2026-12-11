@@ -28,7 +28,9 @@ switch ($Stage) {
         if (@($cfg.Forensics).Count -lt 3) { Fail "only $(@($cfg.Forensics).Count) forensics questions" }
     }
     'After' {
-        foreach ($m in @($r.Missing)) { Fail "not scored after the fix: $m" }
+        # The solver does not run updates.ps1 (it needs the internet and an hour), so these stay open.
+        $needUpdates = 'sw-7zip-update', 'sw-putty-update', 'sw-npp-update', 'upd-windows-cu'
+        foreach ($m in @($r.Missing | Where-Object { $needUpdates -notcontains $_ })) { Fail "not scored after the fix: $m" }
         if (@($r.Penalties).Count) { Fail "penalties after fixing: $(@($r.Penalties) -join ', ')" }
         if (@($r.Forensics).Count -ne @($cfg.Forensics).Count) { Fail "forensics scored $(@($r.Forensics).Count) of $(@($cfg.Forensics).Count)" }
         if (-not (Test-Path -LiteralPath 'C:\CyberPatriot\ScoringReport.html')) { Fail 'no ScoringReport.html' }

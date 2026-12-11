@@ -43,6 +43,23 @@ It takes 30 to 60 minutes; you can watch it in VMware. Passwords are saved in `b
 - To start over, revert to the **Practice - clean** snapshot (VM > Snapshot > Revert to Snapshot).
 - The evaluation license lasts 180 days. Rebuilding gives you a new one.
 
+### Issues for the other tools
+
+Besides what `harden.ps1` fixes, the image has issues that need the toolkit's other tools: outdated programs and a missing Windows update (`updates.ps1`), things only the reports point out (`reports.ps1`), and forensics questions that the forensics menu answers (`forensics.ps1`). New builds include them.
+
+To add them to an image you built before they existed:
+
+1. Revert to **Practice - clean** and start the VM (it needs internet access for the old installers).
+2. Copy `vm\extras.ps1` and the new `scoring.ps1` from this repository into one folder in the VM, for example `C:\extras`.
+3. In **Windows PowerShell (Admin)** in the VM:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File C:\extras\extras.ps1
+   ```
+
+   It installs the old programs, plants the rest, adds four forensics questions, updates the scoring and deletes itself (it holds answers).
+4. Check the **Scoring Report** still says 0 points, shut the VM down, delete the old **Practice - clean** snapshot and take a new one with the same name.
+
 ## Without build-vm.ps1
 
 If you already have a Windows Server 2022 VM (fresh install, Desktop Experience, signed in as Administrator):
